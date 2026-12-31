@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kilitli Ev VR</title>
+<meta name="claude:search" content="Kilitli Ev, VR destekli bir korku evi kaçış oyunu. Oyuncu iki bot arkadaşıyla üç anahtar toplar, canavardan kaçar ve çıkış kapısını açar.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#07100f;color:#e8e2cf;font:16px Georgia,serif;touch-action:none}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;padding:8vw;background:#07100fee;overflow:auto}
+h1{font-size:clamp(40px,9vw,88px);margin:0;color:#d9a441}
+p{max-width:52ch;line-height:1.6}
+button{font:inherit;padding:12px 22px;margin:4px 8px 4px 0;background:#d9a441;color:#07100f;border:0;cursor:pointer}
+#hud{position:fixed;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top,0px));white-space:pre-line;pointer-events:none;text-shadow:0 1px 4px #000}
+</style></head><body>
+<div id="hud"></div>
+<div id="menu">
+<h1>Kilitli Ev</h1>
+<p>Ela ve Mert’le bu eve kilitlendin. Üç anahtarı bulun, çıkış kapısına gidin. Canavar seni görürse kaç. Yere düşen arkadaşının yanında durarak onu kaldır.</p>
+<p><b>VR:</b> sol çubukla yürü, sağ çubukla dön. Anahtarı elini yaklaştırıp tetikle al. Kapıda iki tetiği birlikte tut. El takibinde sol elle parmaklarını kıstırıp tutarak yürü.<br>
+<b>Bilgisayar:</b> WASD yürü, fareyle sürükle bak, E al / kapıyı aç.<br>
+<b>Telefon:</b> sağ yarıda sürükle bak, sol yarıya basılı tut yürü, dokunarak al.</p>
+<div><button id="vr">VR ile oyna</button><button id="flat">Ekranda oyna</button></div>
+<p id="msg"></p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const MAP=["###############","#P....#.......#","#.###.#.#####.#","#.#.....#K..#.#","#.#.###.###.#.#","#...#K#.......#","###.#.#.##.##.#","#.....#....#..#","#.###...##.#.##","#.#K#.#.##....#","#.#.#.#....##.#","#.......##....X","###############"];
+const C=2,H=MAP.length,W=MAP[0].length;
+const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x07100f,3,15);scene.background=new THREE.Color(0x07100f);
+const cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,60),rig=new THREE.Group();rig.add(cam);scene.add(rig);cam.position.y=1.6;
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setSize(innerWidth,innerHeight);ren.xr.enabled=true;document.body.appendChild(ren.domElement);
+onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)};
+scene.add(new THREE.HemisphereLight(0x6f8f88,0x1a1008,.55));
+const torch=new THREE.PointLight(0xffd9a0,1.1,11);scene.add(torch);
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+function box(w,h,d,c,x,y,z,p=scene){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);p.add(m);return m}
+box(W*C,.1,H*C,0x2b1d14,W*C/2-1,-.05,H*C/2-1);box(W*C,.1,H*C,0x10100f,W*C/2-1,3,H*C/2-1);
+let start,door,keys=[],free=[];
+MAP.forEach((r,z)=>[...r].forEach((c,x)=>{const p={x:x*C,z:z*C};
+ if(c=='#')box(C,3,C,(x+z)%2?0x3d4a44:0x36423d,p.x,1.5,p.z);
+ else if(c=='X'){door={...p,cx:x-1,cz:z};box(.2,3,C,0x7a3b1d,p.x-.8,1.5,p.z);box(.1,.15,.4,0xd9a441,p.x-.95,1.2,p.z+.5)}
+ else{free.push([x,z]);if(c=='P')start=p;if(c=='K'){const g=new THREE.Group();box(.08,.3,.05,0xffc83d,0,0,0,g);box(.2,.14,.05,0xffc83d,0,.2,0,g);box(.12,.06,.05,0xffc83d,.07,-.1,0,g);g.children.forEach(m=>m.material.emissive.set(0x8a5a00));g.position.set(p.x,1.1,p.z);scene.add(g);keys.push({g,x,z,seen:false,got:false})}}
+}));
+const open=(x,z)=>MAP[z]&&MAP[z][x]&&MAP[z][x]!='#'&&MAP[z][x]!='X';
+const cell=p=>[Math.round(p.x/C),Math.round(p.z/C)];
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+function sees(a,b){const n=Math.ceil(dist(a,b)/.3);for(let i=1;i<n;i++){const t=i/n;if(!open(...cell({x:a.x+(b.x-a.x)*t,z:a.z+(b.z-a.z)*t})))return false}return true}
+function field(src){const d={[src]:0},q=[src];for(let i=0;i<q.length;i++){const[x,z]=q[i];for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){const n=[x+a,z+b];if(open(...n)&&d[n]===undefined){d[n]=d[q[i]]+1;q.push(n)}}}return d}
+function step(e,goal,s,dt){const d=field(goal),c=cell(e.p);let best=c;for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){const n=[c[0]+a,c[1]+b];if(d[n]<d[best])best=n}
+ let tx=best[0]*C,tz=best[1]*C;if(Math.abs(e.p.x-c[0]*C)>.3&&best[0]==c[0])tx=c[0]*C,tz=c[1]*C;if(Math.abs(e.p.z-c[1]*C)>.3&&best[1]==c[1])tx=c[0]*C,tz=c[1]*C;
+ const dx=tx-e.p.x,dz=tz-e.p.z,l=Math.hypot(dx,dz);if(l>.05){const m=Math.min(l,s*dt);e.p.x+=dx/l*m;e.p.z+=dz/l*m;e.g.rotation.y=Math.atan2(dx,dz)}}
+function person(color,x,z){const g=new THREE.Group();box(.45,.7,.28,color,0,1,0,g);box(.3,.3,.3,0xd7a980,0,1.52,0,g);box(.15,.65,.18,0x222a33,-.12,.33,0,g);box(.15,.65,.18,0x222a33,.12,.33,0,g);box(.12,.6,.12,color,-.3,1,0,g);box(.12,.6,.12,color,.3,1,0,g);g.position.set(x,0,z);scene.add(g);return{g,p:g.position,down:false,help:0}}
+const bots=[person(0x2f7f8f,start.x+1.8,start.z),person(0x8f5a9a,start.x,start.z+1.8)];bots[0].n="Ela";bots[1].n="Mert";
+const mon=person(0x0c0c0c,door.x-4,door.z);mon.g.scale.set(1.4,1.5,1.4);[-.08,.08].forEach(x=>{box(.07,.05,.02,0xff2a1a,x,1.55,.16,mon.g).material=new THREE.MeshBasicMaterial({color:0xff2a1a,fog:false})});
+const me={p:new THREE.Vector3(start.x,0,start.z),down:false,help:0,n:"Sen"};rig.position.set(start.x,0,start.z);
+let say="Ela: Birlikte kalalım, anahtarları arıyorum.",sayT=4,over="",downT=0,stun=6,lastSeen=null,patrol=free[60],run=false;
+const talk=t=>{say=t;sayT=4};
+const hc=document.createElement('canvas');hc.width=768;hc.height=192;const tex=new THREE.CanvasTexture(hc);
+const panel=new THREE.Mesh(new THREE.PlaneGeometry(1.2,.3),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthTest:false,fog:false}));panel.position.set(0,-.38,-1.3);panel.renderOrder=9;panel.visible=false;cam.add(panel);
+let last="";function hud(t){if(t==last)return;last=t;document.getElementById('hud').textContent=t;const g=hc.getContext('2d');g.clearRect(0,0,768,192);g.font="30px Georgia";g.fillStyle="#f3ecd6";g.textAlign="center";t.split('\n').forEach((l,i)=>g.fillText(l,384,50+i*45,750));tex.needsUpdate=true}
+let ac,beat=0;function thump(v){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=55;g.gain.setValueAtTime(v,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+.25);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.25)}
+function take(k,who){k.got=true;k.g.visible=false;talk(who+": Anahtar bende! "+keys.filter(k=>k.got).length+"/3")}
+const hands=[0,1].map(i=>{const h=ren.xr.getController(i);box(.08,.05,.14,0xd7a980,0,0,0,h);for(let f=0;f<4;f++)box(.015,.02,.08,0xd7a980,-.03+f*.02,0,-.1,h);rig.add(h);h.addEventListener('selectstart',()=>{h.held=true;const v=h.getWorldPosition(new THREE.Vector3());keys.forEach(k=>{if(!k.got&&v.distanceTo(k.g.position)<.7)take(k,"Sen")})});h.addEventListener('selectend',()=>h.held=false);h.addEventListener('connected',e=>h.src=e.data);return h});
+function use(){if(me.down||over)return;keys.forEach(k=>{if(!k.got&&dist(me.p,{x:k.x*C,z:k.z*C})<1.3)take(k,"Sen")});tryDoor()}
+function tryDoor(){if(dist(me.p,door)>2.2)return;if(keys.every(k=>k.got)){over="Kaçtınız! Kazandın."}else talk("Kapı kilitli. Üç anahtar gerekli.")}
+const kb={};let yaw=Math.PI*1.25,pitch=0,touchWalk=false,drag=null,turned=false;
+onkeydown=e=>{kb[e.code]=true;if(e.code=='KeyE')use()};onkeyup=e=>kb[e.code]=false;
+const el=ren.domElement;
+el.onpointerdown=e=>{if(e.pointerType=='touch'&&e.clientX<innerWidth/2)touchWalk=e.pointerId;else drag={id:e.pointerId,x:e.clientX,y:e.clientY,m:0}};
+onpointermove=e=>{if(drag&&drag.id==e.pointerId){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;yaw-=dx*.005;pitch=Math.max(-1,Math.min(1,pitch-dy*.004));drag.m+=Math.abs(dx)+Math.abs(dy);drag.x=e.clientX;drag.y=e.clientY}};
+onpointerup=onpointercancel=e=>{if(touchWalk===e.pointerId)touchWalk=false;if(drag&&drag.id==e.pointerId){if(drag.m<8)use();drag=null}};
+function walk(dx,dz){const h=cam.getWorldPosition(new THREE.Vector3()),ok=(x,z)=>[[.3,0],[-.3,0],[0,.3],[0,-.3]].every(o=>open(...cell({x:x+o[0],z:z+o[1]})));
+ if(ok(h.x+dx,h.z))rig.position.x+=dx,h.x+=dx;if(ok(h.x,h.z+dz))rig.position.z+=dz}
+function player(dt){let f=0,s=0;const xr=ren.xr.isPresenting;
+ if(xr){hands.forEach(h=>{const g=h.src&&h.src.gamepad;if(h.src&&h.src.hand){if(h.src.handedness=='left'&&h.held)f=1;return}if(!g||g.axes.length<4)return;
+   if(h.src.handedness=='left'){s=g.axes[2];f=-g.axes[3]}else{const a=g.axes[2];if(Math.abs(a)>.7&&!turned){const b=cam.getWorldPosition(new THREE.Vector3()),r=-Math.sign(a)*Math.PI/6;rig.position.sub(b).applyAxisAngle(new THREE.Vector3(0,1,0),r).add(b);rig.rotation.y+=r;turned=true}if(Math.abs(a)<.3)turned=false}})}
+ else{rig.rotation.y=yaw;cam.rotation.x=pitch;f=(kb.KeyW?1:0)-(kb.KeyS?1:0)+(touchWalk!==false?1:0);s=(kb.KeyD?1:0)-(kb.KeyA?1:0)}
+ if(!me.down&&(Math.abs(f)>.15||Math.abs(s)>.15)){const d=cam.getWorldDirection(new THREE.Vector3());d.y=0;d.normalize();walk((d.x*f-d.z*s)*2.3*dt,(d.z*f+d.x*s)*2.3*dt)}
+ const h=cam.getWorldPosition(new THREE.Vector3());me.p.set(h.x,0,h.z);torch.position.set(h.x,2,h.z);
+ if(hands[0].held&&hands[1].held)tryDoor()}
+function brain(b,i,dt){if(b.down)return;
+ keys.forEach(k=>{const p={x:k.x*C,z:k.z*C};if(!k.got&&!k.seen&&dist(b.p,p)<9&&sees(b.p,p)){k.seen=true;talk(b.n+": Bir anahtar gördüm!")}});
+ const near=dist(b.p,mon.p),friend=[me,...bots].find(o=>o!=b&&o.down);
+ if(near<5&&sees(b.p,mon.p)){const md=field(cell(mon.p)),bd=field(cell(b.p));let best=cell(b.p),sc=-99;free.forEach(c=>{const v=(md[c]||0)-bd[c]*1.3;if(v>sc)sc=v,best=c});if(sayT<=0)talk(b.n+": Canavar! Kaç, bu taraftan!");return step(b,best,2.3,dt)}
+ if(friend){if(dist(b.p,friend.p)>1)step(b,cell(friend.p),2.2,dt);return}
+ const left=keys.filter(k=>!k.got),known=left.filter(k=>k.seen);let goal;
+ if(!left.length){goal=[door.cx,door.cz];if(sayT<=0&&dist(b.p,door)<2.5)talk(b.n+": Kapıdayız, gel! Anahtarlar tamam.")}
+ else if(known.length){const k=known[i%known.length];goal=[k.x,k.z];if(dist(b.p,k.g.position)<.6)take(k,b.n)}
+ else{b.seen=b.seen||{};b.seen[cell(b.p)]=1;if(!b.goal||dist(b.p,{x:b.goal[0]*C,z:b.goal[1]*C})<.5){const d=field(cell(b.p)),o=bots[1-i].goal;const c=free.filter(c=>!b.seen[c]&&!(bots[1-i].seen||{})[c]).sort((u,v)=>d[u]-(o&&Math.hypot(u[0]-o[0],u[1]-o[1])<4?-6:0)-d[v]+(o&&Math.hypot(v[0]-o[0],v[1]-o[1])<4?-6:0));b.goal=c[0]||free[Math.random()*free.length|0]}goal=b.goal}
+ step(b,goal,1.9,dt)}
+function monster(dt){stun-=dt;if(stun>0)return;const all=[me,...bots].filter(o=>!o.down);
+ const t=all.filter(o=>dist(mon.p,o.p)<10&&sees(mon.p,o.p)).sort((a,b)=>dist(mon.p,a.p)-dist(mon.p,b.p))[0];
+ if(t)lastSeen=cell(t.p);
+ if(lastSeen&&!t&&dist(mon.p,{x:lastSeen[0]*C,z:lastSeen[1]*C})<.5)lastSeen=null;
+ if(dist(mon.p,{x:patrol[0]*C,z:patrol[1]*C})<.5)patrol=free[Math.random()*free.length|0];
+ step(mon,lastSeen||patrol,lastSeen?1.8:1.1,dt);
+ const hit=all.find(o=>dist(mon.p,o.p)<.8);if(hit){hit.down=true;hit.help=0;stun=7;lastSeen=null;thump(1);talk(hit==me?"Mert: Dayan, seni kaldırmaya geliyoruz!":hit.n+": Yakaladı beni! Yardım edin!")}}
+function revive(dt){[me,...bots].forEach(o=>{if(!o.down)return;if([me,...bots].some(a=>a!=o&&!a.down&&dist(a.p,o.p)<1.4))o.help+=dt;if(o.help>2.5){o.down=false;talk(o.n+" ayağa kalktı!")}})
+ downT=me.down?downT+dt:0;if(downT>25||[me,...bots].every(o=>o.down))over="Canavar kazandı."}
+const clock=new THREE.Clock();
+ren.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;
+ if(run&&!over){player(dt);bots.forEach((b,i)=>brain(b,i,dt));monster(dt);revive(dt);sayT-=dt;
+  bots.forEach(b=>b.g.rotation.x=b.down?-1.4:0);keys.forEach(k=>k.g.rotation.y+=dt*2);
+  const d=dist(me.p,mon.p);beat-=dt;if(d<9&&beat<=0){thump(.6*(1-d/10));beat=.3+d*.09}}
+ if(run)hud(over?over+"\nTekrar oynamak için sayfayı yenile.":"Anahtar "+keys.filter(k=>k.got).length+"/3"+(me.down?"   Yerdesin, yardım bekle":"")+(sayT>0?"\n"+say:""));
+ ren.render(scene,cam)});
+function begin(){document.getElementById('menu').style.display='none';run=true;try{ac=new AudioContext()}catch(e){}}
+document.getElementById('flat').onclick=begin;
+document.getElementById('vr').onclick=async()=>{const m=document.getElementById('msg');try{const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','hand-tracking']});cam.position.set(0,0,0);panel.visible=true;await ren.xr.setSession(s);begin();s.addEventListener('end',()=>location.reload())}catch(e){m.textContent="VR burada açılamadı. Dosyayı indirip VR gözlüğünün tarayıcısında https bir adresten aç, ya da “Ekranda oyna”yı seç."}};
+</script></body></html>
